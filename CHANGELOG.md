@@ -1,5 +1,7 @@
 ## Unreleased changes
 
+* Updated libpcap to 1.11.1.
+
 * Renamed DriverQuery.exe to NpcapQuery.exe to avoid conflict with Windows built-in
   utility. Fixes [#861](https://issues.npcap.org/861).
 
