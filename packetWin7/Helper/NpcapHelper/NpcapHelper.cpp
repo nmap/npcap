@@ -693,7 +693,7 @@ unsigned int __stdcall InstanceThread(void *lpvParam)
 	}
 
 thread_exit:
-	if (hClientProcess != INVALID_HANDLE_VALUE)
+	if (hClientProcess != INVALID_HANDLE_VALUE && hClientProcess != NULL)
 	{
 		CloseHandle(hClientProcess);
 	}
