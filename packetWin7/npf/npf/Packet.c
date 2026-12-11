@@ -793,9 +793,15 @@ NPF_GetRegistryOption_String(
 
 	if (valueInfoP != NULL)
 	{
-		if (valueInfoP->Type == REG_SZ && valueInfoP->DataLength > 1)
+		PCWSTR valueString = (PCWSTR)valueInfoP->Data;
+		ULONG cchValueLength = valueInfoP->DataLength / sizeof(WCHAR);
+		if (valueInfoP->Type == REG_SZ
+				&& valueInfoP->DataLength >= sizeof(UNICODE_NULL)
+				&& valueInfoP->DataLength < MAXUSHORT
+				&& valueInfoP->DataLength % sizeof(WCHAR) == 0
+				&& valueString[cchValueLength-1] == UNICODE_NULL)
 		{
-			INFO_DBG("\"%ws\" Key = %ws\n", RegValueName->Buffer, (PWSTR)valueInfoP->Data);
+			INFO_DBG("\"%ws\" Key = %ws\n", RegValueName->Buffer, valueString);
 
 			OutputString->Length = (USHORT)(valueInfoP->DataLength - sizeof(UNICODE_NULL));
 			OutputString->MaximumLength = (USHORT)(valueInfoP->DataLength);
