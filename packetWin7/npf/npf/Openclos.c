@@ -2009,6 +2009,15 @@ NPF_CreateFilterModule(
 			break;
 		}
 
+		if (AdapterName->MaximumLength <= DEVICE_PATH_BYTES
+				||AdapterName->Length <= DEVICE_PATH_BYTES
+				||AdapterName->Length > AdapterName->MaximumLength)
+		{
+			INFO_DBG("AdapterName parameter too short\n");
+			bAllocFailed = TRUE;
+			break;
+		}
+
 		pFiltMod->AdapterName.MaximumLength = AdapterName->MaximumLength - DEVICE_PATH_BYTES;
 		pFiltMod->AdapterName.Buffer = NPF_AllocateZeroNonpaged(pFiltMod->AdapterName.MaximumLength, NPF_UNICODE_BUFFER_TAG);
 		if (pFiltMod->AdapterName.Buffer == NULL)
