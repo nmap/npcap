@@ -266,6 +266,11 @@ DriverEntry(
 	}
 
 	RtlInitUnicodeString(&parametersPath, NULL);
+	if (!NT_VERIFY(RegistryPath->Length < MAXUSHORT - sizeof(L"\\Parameters"))) {
+		ERROR_DBG("RegistryPath length too long.\n");
+		TRACE_EXIT();
+		return STATUS_INVALID_PARAMETER;
+	}
 	parametersPath.MaximumLength=RegistryPath->Length+sizeof(L"\\Parameters");
 	parametersPath.Buffer=NPF_AllocateZeroPaged(parametersPath.MaximumLength, NPF_UNICODE_BUFFER_TAG);
 	if (!parametersPath.Buffer) {
