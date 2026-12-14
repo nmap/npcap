@@ -1017,6 +1017,7 @@ NPF_FreePackets(
 
 			PWRITE_IRP_CONTEXT pContext = GET_WRITE_IRP_CONTEXT(pIrp);
 			// Only do cleanup if we remove the last reference.
+			bDoCleanup = FALSE;
 			if (0 == NpfInterlockedDecrement(&pContext->ulRefcount)) {
 				PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(pIrp);
 				POPEN_INSTANCE pOpen = IrpSp->FileObject->FsContext;
