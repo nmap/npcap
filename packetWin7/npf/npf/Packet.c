@@ -1514,7 +1514,7 @@ static NTSTATUS funcBIOC_OID(_In_ POPEN_INSTANCE pOpen,
 	// NDIS OID requests use the same buffer for in/out, so the caller must supply the same size buffers, too.
 	if (ulBufLenIn != ulBufLenOut ||
 			ulBufLenIn < sizeof(PACKET_OID_DATA) || // check before dereferencing OidData
-			ulBufLenIn < (FIELD_OFFSET(PACKET_OID_DATA, Data) + OidData->Length) ||
+			OidData->Length > ulBufLenIn - FIELD_OFFSET(PACKET_OID_DATA, Data) ||
 			OidData->Length == 0
 		)
 	{
@@ -1785,7 +1785,7 @@ static NTSTATUS funcBIOC_OID(_In_ POPEN_INSTANCE pOpen,
 	else
 	{
 		// Don't trust that the length fits in the output buffer
-		if (FIELD_OFFSET(PACKET_OID_DATA, Data) + ulTmp > ulBufLenOut)
+		if (ulTmp > ulBufLenOut - FIELD_OFFSET(PACKET_OID_DATA, Data))
 		{
 			ulTmp = ulBufLenOut - FIELD_OFFSET(PACKET_OID_DATA, Data);
 			Status = NDIS_STATUS_INVALID_DATA;
@@ -1999,7 +1999,7 @@ static NTSTATUS funcBIOCGETINFO(_In_ POPEN_INSTANCE pOpen,
 	// NDIS OID requests use the same buffer for in/out, so the caller must supply the same size buffers, too.
 	if (ulBufLenIn != ulBufLenOut ||
 			ulBufLenIn < sizeof(PACKET_OID_DATA) || // check before dereferencing OidData
-			ulBufLenIn < (FIELD_OFFSET(PACKET_OID_DATA, Data) + OidData->Length) ||
+			OidData->Length > ulBufLenIn - FIELD_OFFSET(PACKET_OID_DATA, Data) ||
 			OidData->Length < sizeof(ULONG)
 		)
 	{
