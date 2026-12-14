@@ -800,6 +800,7 @@ NTSTATUS NPF_BufferedWrite(
 		}
 		if (pktlen > Open->pFiltMod->MaxFrameSize)
 		{
+			NPF_FreeMdlAndBuffer(TmpMdl, bFreeBuf);
 			Status = NDIS_STATUS_INVALID_LENGTH;
 			break;
 		}
