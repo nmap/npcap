@@ -393,11 +393,16 @@ typedef struct _NPCAP_BPF_PROGRAM
 }
 NPCAP_BPF_PROGRAM, *PNPCAP_BPF_PROGRAM;
 
+_Pre_satisfies_(pFiltMod == pBpfProgram->pOpen->pFiltMod)
+_Pre_satisfies_(pBpfProgram->BpfProgramsEntry.Flink == NULL)
+_Pre_satisfies_(pBpfProgram->BpfProgramsEntry.Blink == NULL)
 VOID
 NPF_RegisterBpf(
 	_In_ PNPCAP_FILTER_MODULE pFiltMod,
 	_In_ __drv_aliasesMem PNPCAP_BPF_PROGRAM pBpfProgram);
 VOID
+_Pre_satisfies_(pBpfProgram->BpfProgramsEntry.Flink != NULL)
+_Pre_satisfies_(pBpfProgram->BpfProgramsEntry.Blink != NULL)
 NPF_UnregisterBpf(
 	_In_ PNPCAP_FILTER_MODULE pFiltMod,
 	_In_ PNPCAP_BPF_PROGRAM pBpfProgram);
@@ -417,6 +422,7 @@ typedef struct _OPEN_INSTANCE
 	ULONG					MyLookaheadSize;
 	PKEVENT					ReadEvent;		///< Pointer to the event on which the read calls on this instance must wait.
 	PNPCAP_BPF_PROGRAM BpfProgram; ///< Contains a pointer to the filtering pseudo-code associated with current handle.
+	FAST_MUTEX BpfModifyMutex; /// Protects code which modifies BpfProgram AND calls NPF_RegisterBpf
 	UINT					MinToCopy;		///< Minimum amount of data in the circular buffer that unlocks a read. Set with the
 											///< BIOCSMINTOCOPY IOCTL.
 	LARGE_INTEGER			Nbytes;			///< Amount of bytes accepted by the filter when this instance is in statistical mode.

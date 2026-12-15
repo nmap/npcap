@@ -1155,16 +1155,23 @@ static NTSTATUS funcBIOCSETF(_In_ POPEN_INSTANCE pOpen,
 		return STATUS_BUFFER_TOO_SMALL;
 	}
 
-	if (!NPF_StartUsingOpenInstance(pOpen, OpenDetached, NPF_IRQL_UNKNOWN))
+	// We want to raise to OpenRunning and register the BPF with the filter module,
+	// but if we can't, we'll settle for OpenDetached and store it for later.
+    OPEN_STATE DesiredState = OpenRunning;
+	if (!NPF_StartUsingOpenInstance(pOpen, DesiredState, NPF_IRQL_UNKNOWN))
 	{
-		return STATUS_CANCELLED;
+		DesiredState = OpenDetached;
+		if (!NPF_StartUsingOpenInstance(pOpen, DesiredState, NPF_IRQL_UNKNOWN))
+		{
+			return STATUS_CANCELLED;
+		}
 	}
 
 	// Validate the new program (valid instructions, only forward jumps, etc.)
 	ULONG insns = ulBufLen / sizeof(struct bpf_insn);
 	if (insns > BPF_MAXINSNS || !bpf_validate(NewBpfProgram, insns))
 	{
-		NPF_StopUsingOpenInstance(pOpen, OpenDetached, NPF_IRQL_UNKNOWN);
+		NPF_StopUsingOpenInstance(pOpen, DesiredState, NPF_IRQL_UNKNOWN);
 		WARNING_DBG("BPF filter invalid.\n");
 		return STATUS_INVALID_DEVICE_REQUEST;
 	}
@@ -1177,7 +1184,7 @@ static NTSTATUS funcBIOCSETF(_In_ POPEN_INSTANCE pOpen,
 			FIELD_OFFSET(NPCAP_BPF_PROGRAM, bpf_program) + (SIZE_T)ulBufLen, NPF_BPF_TAG);
 	if (TmpBPFProgram == NULL)
 	{
-		NPF_StopUsingOpenInstance(pOpen, OpenDetached, NPF_IRQL_UNKNOWN);
+		NPF_StopUsingOpenInstance(pOpen, DesiredState, NPF_IRQL_UNKNOWN);
 		WARNING_DBG("Failed to alloc TmpBPFProgram.\n");
 		return STATUS_INSUFFICIENT_RESOURCES;
 	}
@@ -1187,19 +1194,20 @@ static NTSTATUS funcBIOCSETF(_In_ POPEN_INSTANCE pOpen,
 	TmpBPFProgram->nInsns = insns;
 	TmpBPFProgram->pOpen = pOpen;
 
+	ExAcquireFastMutex(&pOpen->BpfModifyMutex);
 	PVOID pOld = InterlockedExchangePointer(&pOpen->BpfProgram, TmpBPFProgram);
 	NPF_UnregisterBpf(pOpen->pFiltMod, pOld);
 
 	// Register the new BPF program if the Open is Running
-	if (NPF_StartUsingOpenInstance(pOpen, OpenRunning, NPF_IRQL_UNKNOWN)) {
+	if (DesiredState == OpenRunning) {
 		NPF_RegisterBpf(pOpen->pFiltMod, TmpBPFProgram);
-		NPF_StopUsingOpenInstance(pOpen, OpenRunning, NPF_IRQL_UNKNOWN);
 	}
 	else {
 		// After InterlockedExchangePointer above, the memory at TmpBPFProgram
 		// is pointed to by pOpen->BpfProgram, so there is no memory leak here.
 		NPF_AnalysisAssumeAliased(TmpBPFProgram);
 	}
+	ExReleaseFastMutex(&pOpen->BpfModifyMutex);
 
 	// Free the previous buffer if it was present
 	if (pOld != NULL)
@@ -1210,7 +1218,7 @@ static NTSTATUS funcBIOCSETF(_In_ POPEN_INSTANCE pOpen,
 	// release the machine lock and then reset the buffer
 	NPF_ResetBufferContents(pOpen, TRUE);
 
-	NPF_StopUsingOpenInstance(pOpen, OpenDetached, NPF_IRQL_UNKNOWN);
+	NPF_StopUsingOpenInstance(pOpen, DesiredState, NPF_IRQL_UNKNOWN);
 
 	return STATUS_SUCCESS;
 }

@@ -600,33 +600,19 @@ NPF_RegisterBpf(
 	PNPCAP_FILTER_MODULE pFiltMod,
 	PNPCAP_BPF_PROGRAM pBpfProgram)
 {
-	// Assert/verify pBpfProgram fields are set
 	LOCK_STATE_EX lockState;
 
+	// Assert/verify pBpfProgram fields are set
 	NT_ASSERT(pBpfProgram->pOpen != NULL);
 	NT_ASSERT(pBpfProgram->pOpen->pFiltMod == pFiltMod);
+	NT_ASSERT(pBpfProgram->pOpen->OpenStatus == OpenRunning);
 
 	PLIST_ENTRY pNewEntry = &pBpfProgram->BpfProgramsEntry;
 	// If the program is already in the list, nothing more to do
-	if (pNewEntry->Flink != NULL && NT_VERIFY(pNewEntry->Blink != NULL))
+	if (!NT_VERIFY(pNewEntry->Flink == NULL && pNewEntry->Blink == NULL))
 	{
-		// In debug mode we can take the time to verify
-#if defined(_DBG)
-		for (PLIST_ENTRY Curr = pFiltMod->BpfPrograms.Flink;
-				Curr != &pFiltMod->BpfPrograms;
-				Curr = Curr->Flink)
-		{
-			if (Curr == pNewEntry)
-			{
-				return;
-			}
-		}
-		NT_ASSERT(FALSE);
-#endif
 		return;
 	}
-
-	NT_ASSERT(pNewEntry->Flink == NULL && pNewEntry->Blink == NULL);
 
 	// Lock the BpfPrograms list
 	NdisAcquireRWLockWrite(pFiltMod->BpfProgramsLock, &lockState, 0);
@@ -646,6 +632,7 @@ NPF_UnregisterBpf(
 {
 	LOCK_STATE_EX lockState;
 	if (pBpfProgram == NULL ||
+			pFiltMod == NULL ||
 			(pBpfProgram->BpfProgramsEntry.Flink == NULL &&
 			 NT_VERIFY(pBpfProgram->BpfProgramsEntry.Blink == NULL)))
 	{
@@ -837,10 +824,6 @@ NPF_DemoteOpenStatus(
 
 	NT_ASSERT(NewState > OldState);
 	INFO_DBG("Open %p: %d -> %d\n", pOpen, OldState, NewState);
-	if (OldState == OpenRunning)
-	{
-		NPF_UnregisterBpf(pOpen->pFiltMod, pOpen->BpfProgram);
-	}
 
 	return OldState;
 }
@@ -1874,6 +1857,7 @@ NPF_CreateOpenObject(NDIS_HANDLE NdisHandle)
 		return NULL;
 	}
 	Open->BpfProgram->pOpen = Open;
+	ExInitializeFastMutex(&Open->BpfModifyMutex);
 
 	/* Buffer */
 	Open->BufferLock = NdisAllocateRWLock(NdisHandle);
