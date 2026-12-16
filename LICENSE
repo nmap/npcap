@@ -1,4 +1,23 @@
+import socket
 
+def check_port(host: str, port: int, timeout: float = 1.0) -> bool:
+    """يفحص ما إذا كان منفذ معين مفتوحاً على الهدف المحدد."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        result = sock.connect_ex((host, port))
+        return result == 0
+
+def scan_ports(target: str, ports: list[int]) -> None:
+    print(f"بدء فحص الهدف: {target}\n" + "-" * 30)
+    for port in ports:
+        status = "مفتوح (OPEN)" if check_port(target, port) else "مغلق (CLOSED)"
+        print(f"المنفذ {port}: {status}")
+
+if __name__ == "__main__":
+    # جرّب على جهازك المحلي فقط أو بيئة مختبر مصرح بها
+    target_host = "127.0.0.1"
+    common_ports = [21, 22, 80, 443, 3306, 8080]
+    scan_ports(target_host, common_ports)
 NPCAP COPYRIGHT / END USER LICENSE AGREEMENT
 
 Npcap (https://npcap.com) is a Windows packet sniffing driver and
