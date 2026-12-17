@@ -129,6 +129,7 @@ C_ASSERT(sizeof(WRITE_IRP_CONTEXT) <= sizeof(IRP_TAIL_OVERLAY));
   Alternative to NdisFSendNetBufferLists, use the same NBL parameter, but it calls Winsock Kernel to send packet instead
   of NDIS functions.
 */
+_Pre_satisfies_(pOpen->bLoopback != 0)
 _At_(NetBufferList, __drv_aliasesMem)
 NTSTATUS
 NPF_LoopbackSendNetBufferLists(

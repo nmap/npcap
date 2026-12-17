@@ -651,6 +651,8 @@ ULONG NPF_GetMetadata(
 }
 
 //-------------------------------------------------------------------
+_Pre_satisfies_(pCapData->pNBCopy != NULL)
+_Pre_satisfies_(pCapData->pNBCopy->pNBLCopy != NULL)
 _When_(AtDispatchLevel != FALSE, _IRQL_requires_(DISPATCH_LEVEL))
 BOOLEAN
 NPF_TapExForEachOpen(
@@ -659,6 +661,9 @@ NPF_TapExForEachOpen(
 	_In_ BOOLEAN AtDispatchLevel
 	);
 
+_Pre_satisfies_(pSrcNB->pNBCopy->ulSize == 0)
+_Pre_satisfies_(pSrcNB->pNBCopy->Buffer == NULL)
+_At_(pSrcNB->ulDesired, _In_range_(1,NET_BUFFER_DATA_LENGTH(pSrcNB->pNetBuffer)))
 _Must_inspect_result_
 _Success_(return != 0)
 BOOLEAN
@@ -666,6 +671,7 @@ NPF_CopyFromNetBufferToNBCopy(
 	_Inout_ PNPF_SRC_NB pSrcNB
 );
 
+_Pre_satisfies_(pNBCopy->pNBLCopy == pNBLCopy)
 _Must_inspect_result_
 _Success_(return != NULL)
 __drv_allocatesMem(mem)

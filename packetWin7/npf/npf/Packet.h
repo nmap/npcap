@@ -989,6 +989,7 @@ FILTER_SET_MODULE_OPTIONS NPF_SetModuleOptions;
 /* Validate I/O IRP parameters and do boilerplate init.
  * Suitable for IRP_MJ_READ and IRP_MJ_WRITE with DO_DIRECT_IO
  */
+_Pre_satisfies_(pIrp->Flags & IRP_BUFFERED_IO == 0)
 _IRQL_requires_max_(PASSIVE_LEVEL)
 NTSTATUS NPF_ValidateIoIrp(
 	_In_ PIRP pIrp,
@@ -1244,6 +1245,7 @@ _IRQL_requires_(PASSIVE_LEVEL)
 VOID
 NPF_RemoveFromGroupOpenArray( _Inout_ POPEN_INSTANCE pOpen);
 
+_Pre_satisfies_(pOpen->OpenStatus == OpenClosed)
 VOID
 NPF_ReleaseOpenInstanceResources(_Inout_ POPEN_INSTANCE pOpen);
 
@@ -1260,6 +1262,7 @@ BOOLEAN NPF_StartUsingBinding(_Inout_ _Acquires_shared_lock_(*_Curr_) PNPCAP_FIL
 _When_(AtDispatchLevel != FALSE, _IRQL_requires_(DISPATCH_LEVEL))
 VOID NPF_StopUsingBinding(_Inout_ _Releases_shared_lock_(*_Curr_) PNPCAP_FILTER_MODULE pFiltMod, _In_ BOOLEAN AtDispatchLevel);
 
+_Pre_satisfies_(pFiltMod->AdapterBindingStatus != FilterDetached)
 _When_(AtDispatchLevel != FALSE, _IRQL_requires_(DISPATCH_LEVEL))
 VOID NPF_TrackReceives(_Inout_ PNPCAP_FILTER_MODULE pFiltMod, _In_ ULONG NumberOfNBLs,  _In_ BOOLEAN AtDispatchLevel);
 
