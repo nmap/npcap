@@ -363,7 +363,12 @@ static HANDLE NpcapConnect(const char *pipeName)
 	return hPipe;
 }
 
-static HANDLE NpcapRequestHandle(const char *sMsg, DWORD *pdwError)
+static void NpcapStartHelper();
+
+_Success_(return != INVALID_HANDLE_VALUE)
+static HANDLE NpcapRequestHandle(
+		_In_z_ const char *sMsg,
+		_On_failure_(_Out_) DWORD *pdwError)
 {
 	HANDLE hd = INVALID_HANDLE_VALUE;
 	NPCAP_HELPER_REQUEST Request = {};
@@ -371,9 +376,11 @@ static HANDLE NpcapRequestHandle(const char *sMsg, DWORD *pdwError)
     size_t cchRemaining;
 	BOOL   fSuccess = FALSE;
 	DWORD  cbRead, cbWritten, dwMode;
-	HANDLE hPipe = g_hNpcapHelperPipe;
 
 	TRACE_ENTER();
+
+	NpcapStartHelper();
+	HANDLE hPipe = g_hNpcapHelperPipe;
 
 	if (hPipe == INVALID_HANDLE_VALUE)
 	{
@@ -494,80 +501,84 @@ static void NpcapGetLoopbackInterfaceName()
 	TRACE_EXIT();
 }
 
-static BOOL NpcapIsAdminOnlyMode()
+// Returns TRUE if launching an elevated NpcapHelper is reasonable after
+// CreateFile() failed with ERROR_ACCESS_DENIED.
+static BOOL NpcapShouldLaunchHelper()
 {
-	TRACE_ENTER();
+	BOOL bShouldLaunch = FALSE;
+	HANDLE hToken = NULL;
 
-	static BOOLEAN cached = FALSE;
-	static DWORD dwAdminOnlyMode = 0;
-	DWORD size = sizeof(DWORD);
-	LSTATUS status = ERROR_SUCCESS;
+	// Check whether the process is already running with BUILTIN\Administrators
+	// enabled in the token. If so, UAC elevation of the helper is not the
+	// missing piece.
+	BYTE adminSidBuf[SECURITY_MAX_SID_SIZE];
+	DWORD cbAdminSid = sizeof(adminSidBuf);
+	PSID pAdminSid = reinterpret_cast<PSID>(adminSidBuf);
 
-	if (!cached) {
-		status = RegGetValue(HKEY_LOCAL_MACHINE, _T(NPCAP_SERVICE_REGISTRY_KEY "\\Parameters"), _T("AdminOnly"), RRF_RT_REG_DWORD, NULL, &dwAdminOnlyMode, &size);
-		if (status != ERROR_SUCCESS) {
-			TRACE_PRINT1("RegGetValue(Services\\Npcap\\Parameters\\AdminOnly) failed: %#x\n", status);
+	if (!CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, pAdminSid, &cbAdminSid))
+	{
+		goto Cleanup;
+	}
+
+	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hToken))
+	{
+		goto Cleanup;
+	}
+
+	BOOL bIsActiveAdmin = FALSE;
+	if (CheckTokenMembership(NULL, pAdminSid, &bIsActiveAdmin) && bIsActiveAdmin)
+	{
+		goto Cleanup;
+	}
+
+	// Inspect all groups in the token (including SE_GROUP_USE_FOR_DENY_ONLY
+	// entries present on a filtered UAC token) to see if the user belongs to
+	// BUILTIN\Administrators and could elevate via UAC.
+	DWORD cbGroups = 0;
+	GetTokenInformation(hToken, TokenGroups, NULL, 0, &cbGroups);
+	if (GetLastError() == ERROR_INSUFFICIENT_BUFFER && cbGroups > 0)
+	{
+		PTOKEN_GROUPS pGroups = (PTOKEN_GROUPS)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, cbGroups);
+		if (!pGroups) {
+			goto Cleanup;
 		}
-		cached = TRUE;
+
+		if (!GetTokenInformation(hToken, TokenGroups, pGroups, cbGroups, &cbGroups))
+		{
+			goto Cleanup;
+		}
+
+		BOOL bHasAdminGroup = FALSE;
+		for (DWORD i = 0; i < pGroups->GroupCount; ++i)
+		{
+			if (EqualSid(pGroups->Groups[i].Sid, pAdminSid))
+			{
+				bHasAdminGroup = TRUE;
+				break;
+			}
+		}
+
+		if (bHasAdminGroup)
+		{
+			// Avoid launching UAC-elevated helper from non-interactive
+			// sessions (e.g., Session 0 services) where no prompt can
+			// be approved interactively.
+			DWORD sessionId = 0;
+			if (ProcessIdToSessionId(GetCurrentProcessId(), &sessionId))
+			{
+				DWORD activeSessionId = WTSGetActiveConsoleSessionId();
+				if (sessionId != 0 && (activeSessionId == 0xFFFFFFFF || sessionId == activeSessionId))
+				{
+					bShouldLaunch = TRUE;
+				}
+			}
+		}
 	}
-	TRACE_EXIT();
-	return (dwAdminOnlyMode != 0);
-}
-
-static BOOL NpcapIsRunByAdmin()
-{
-	static BOOLEAN cached = FALSE;
-	BOOL bIsRunAsAdmin = FALSE;
-	DWORD dwError = ERROR_SUCCESS;
-	PSID pAdministratorsGroup = NULL;
-	// Allocate and initialize a SID of the administrators group.
-	SID_IDENTIFIER_AUTHORITY NtAuthority = SECURITY_NT_AUTHORITY;
-
-	TRACE_ENTER();
-
-	if (cached) {
-		return bIsRunAsAdmin;
-	}
-
-	if (!AllocateAndInitializeSid(
-		&NtAuthority,
-		2,
-		SECURITY_BUILTIN_DOMAIN_RID,
-		DOMAIN_ALIAS_RID_ADMINS,
-		0, 0, 0, 0, 0, 0,
-		&pAdministratorsGroup))
-	{
-		dwError = GetLastError();
-		goto Cleanup;
-	}
-
-	// Determine whether the SID of administrators group is enabled in
-	// the primary access token of the process.
-	if (!CheckTokenMembership(NULL, pAdministratorsGroup, &bIsRunAsAdmin))
-	{
-		dwError = GetLastError();
-		goto Cleanup;
-	}
-	cached = TRUE;
 
 Cleanup:
-	// Centralized cleanup for all allocated resources.
-	if (pAdministratorsGroup)
-	{
-		FreeSid(pAdministratorsGroup);
-		pAdministratorsGroup = NULL;
-	}
-
-	// Throw the error if something failed in the function.
-	if (ERROR_SUCCESS != dwError)
-	{
-		TRACE_PRINT1("IsProcessRunningAsAdminMode failed. GLE=%d\n", dwError);
-	}
-
-	TRACE_PRINT1("IsProcessRunningAsAdminMode result: %hs\n", bIsRunAsAdmin ? "yes" : "no");
-	TRACE_EXIT();
-	SetLastError(dwError);
-	return bIsRunAsAdmin;
+	if (hToken && hToken != INVALID_HANDLE_VALUE)
+		CloseHandle(hToken);
+	return bShouldLaunch;
 }
 
 static void NpcapStartHelper()
@@ -598,9 +609,9 @@ static void NpcapStartHelper()
 
 
 	// Check if this process is running in Administrator mode.
-	if (NpcapIsRunByAdmin())
+	if (!NpcapShouldLaunchHelper())
 	{
-		TRACE_PRINT("Already running as admin.\n");
+		TRACE_PRINT("Helper not needed or indicated.\n");
 		TRACE_EXIT();
 		return;
 	}
@@ -1376,28 +1387,17 @@ HANDLE PacketGetAdapterHandle(PCCH AdapterNameA, ULONG NpfOpenFlags)
 		return INVALID_HANDLE_VALUE;
 	}
 
-	// Start the driver service and/or Helper if needed
+	// Start the driver service if needed
 	PacketStartService();
 
-	if (NpcapIsAdminOnlyMode() && g_hNpcapHelperPipe == INVALID_HANDLE_VALUE)
-	{
-		// NpcapHelper Initialization, used for accessing the driver with Administrator privilege.
-		NpcapStartHelper();
-	}
-
-	// Try NpcapHelper to request handle if we have a valid pipe.
-	if (g_hNpcapHelperPipe != INVALID_HANDLE_VALUE)
-	{
+	// Try if it is possible to open the adapter immediately
+	hFile = CreateFileA(SymbolicLinkA, GENERIC_WRITE | GENERIC_READ,
+			0, NULL, OPEN_EXISTING, 0, 0);
+	err = GetLastError();
+	TRACE_PRINT2("SymbolicLinkA = %hs, hFile = %08x", SymbolicLinkA, hFile);
+	if (hFile == INVALID_HANDLE_VALUE && err == ERROR_ACCESS_DENIED) {
 		// err receives error code from NpcapHelper only if NpcapRequestHandle succeeds.
 		hFile = NpcapRequestHandle(SymbolicLinkA, &err);
-	}
-	else
-	{
-		// Try if it is possible to open the adapter immediately
-		hFile = CreateFileA(SymbolicLinkA, GENERIC_WRITE | GENERIC_READ,
-				0, NULL, OPEN_EXISTING, 0, 0);
-		err = GetLastError();
-		TRACE_PRINT2("SymbolicLinkA = %hs, hFile = %08x", SymbolicLinkA, hFile);
 	}
 
 	TRACE_EXIT();
