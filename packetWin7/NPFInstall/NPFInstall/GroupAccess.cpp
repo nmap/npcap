@@ -99,6 +99,26 @@ static SidBufferTable& getSidBuffers()
     return sidBuffers;
 }
 
+static NET_API_STATUS DelAuthenticatedUsers(
+    const wchar_t *groupName)
+{
+    const SidBufferTable &sidBuffers = getSidBuffers();
+    LOCALGROUP_MEMBERS_INFO_0 members[1] = {};
+
+    members[0].lgrmi0_sid = (PSID)sidBuffers[2];
+
+    NET_API_STATUS status = NetLocalGroupDelMembers(
+        NULL,
+        const_cast<LPCWSTR>(groupName),
+        0,                  // LOCALGROUP_MEMBERS_INFO_0
+        (LPBYTE)members,
+        1
+    );
+    if (status == ERROR_MEMBER_NOT_IN_ALIAS) {
+        return NERR_Success;
+    }
+    return status;
+}
 
 static NET_API_STATUS AddWellKnownMembers(
     const wchar_t *groupName,
@@ -153,11 +173,74 @@ BOOL ScheduleAURemovalTask() {
     wchar_t buffer[MAX_PATH] = L"";
     GetModuleFileNameW(NULL, buffer, MAX_PATH);
 
-    return CreateBootTask(AURemovalTaskName, buffer, L"-ua");
+    return CreateBootTask(AURemovalTaskName, buffer, L"-up");
 }
 
 BOOL DeleteAURemovalTask() {
     return DeleteScheduledTask(AURemovalTaskName);
+}
+
+static BOOL ConfigureNpcapDeviceClass(LPCWSTR groupName, DWORD *errorOut, BOOL bAddAUtoSDDL)
+{
+	// Resolve the local group's SID.
+	SidBuffer sidBuffer = {0};
+	if (!GetNpcapUsersSID(groupName, sidBuffer, errorOut)) {
+		return FALSE;
+	}
+
+	// 3. Convert the binary SID to the string form accepted by SDDL.
+	LPWSTR sidString = nullptr;
+
+	if (!ConvertSidToStringSidW(
+				reinterpret_cast<PSID>(sidBuffer),
+				&sidString)) {
+		*errorOut = GetLastError();
+		return FALSE;
+	}
+
+	std::wstring sddl =
+		L"D:P"
+		L"(A;;GA;;;SY)"  // SYSTEM: generic all
+		L"(A;;GA;;;BA)"  // Built-in Administrators: generic all
+		L"(A;;GRGW;;;";
+
+	sddl += sidString;
+	sddl += L")";
+
+	LocalFree(sidString);
+
+	if (bAddAUtoSDDL) {
+		sddl += L"(A;;GRGW;;;AU)";
+	}
+
+
+	// Set the device-class security descriptor.
+	//
+	// SPCRP_SECURITY_SDS expects an SDDL string. The buffer size
+	// includes the terminating null character.
+	const DWORD sddlSize = static_cast<DWORD>(
+			sddl.size() * sizeof(wchar_t) + sizeof(wchar_t));
+
+	if (!SetupDiSetClassRegistryPropertyW(
+				&guidClassNPF,
+				SPCRP_SECURITY_SDS,
+				reinterpret_cast<const BYTE *>(sddl.c_str()),
+				sddlSize,
+				0,
+				nullptr)) {
+		*errorOut = GetLastError();
+		return FALSE;
+	}
+	return TRUE;
+}
+
+static const wchar_t *groupName = L"Npcap Users";
+static const wchar_t *groupComment =
+	L"Users permitted to access Npcap packet capture devices";
+
+BOOL RemoveAUFromNpcapDeviceClass(DWORD *errorOut)
+{
+	return ConfigureNpcapDeviceClass(groupName, errorOut, FALSE);
 }
 
 // Configures the Npcap device-class security descriptor to grant
@@ -171,10 +254,7 @@ BOOL DeleteAURemovalTask() {
 BOOL ConfigureNpcapUsersSecurity(DWORD *errorOut, BOOL bAdminOnly)
 {
     BOOL bGroupCreated = FALSE;
-    BOOL bAddAUtoSDDL = FALSE;
-    const wchar_t *groupName = L"Npcap Users";
-    const wchar_t *groupComment =
-        L"Users permitted to access Npcap packet capture devices";
+	BOOL bAddAUtoSDDL = FALSE;
 
     DWORD error = ERROR_SUCCESS;
 
@@ -201,77 +281,40 @@ BOOL ConfigureNpcapUsersSecurity(DWORD *errorOut, BOOL bAdminOnly)
         }
 
         if (bGroupCreated) {
-            bAddAUtoSDDL = TRUE;
             status = AddWellKnownMembers(groupName, bAdminOnly);
             if (status != NERR_Success) {
                 error = static_cast<DWORD>(status);
                 break;
             }
         }
-
-        // 2. Resolve the local group's SID.
-        SidBuffer sidBuffer = {0};
-        if (!GetNpcapUsersSID(groupName, sidBuffer, &error)) {
-            break;
-        }
-
-        // 3. Convert the binary SID to the string form accepted by SDDL.
-        LPWSTR sidString = nullptr;
-
-        if (!ConvertSidToStringSidW(
-                    reinterpret_cast<PSID>(sidBuffer),
-                    &sidString)) {
-            error = GetLastError();
-            break;
-        }
-
-        std::wstring sddl =
-            L"D:P"
-            L"(A;;GA;;;SY)"  // SYSTEM: generic all
-            L"(A;;GA;;;BA)"  // Built-in Administrators: generic all
-            L"(A;;GRGW;;;";
-
-        sddl += sidString;
-        sddl += L")";
-
-        LocalFree(sidString);
-
-        if (bGroupCreated && !bAdminOnly) {
-            // If we created the group, any currently-logged-in users won't
-            // have the group in their token. Distribution licensees and system
-            // admins ought to understand that and do a login/logout to refresh
-            // their token, but in the common case where all users are allowed,
-            // we want people to be able to use Npcap immediately, so we add
-            // Authenticated Users to the device class ACL and schedule a task
-            // to remove it at next boot, since all tokens will be new from
-            // then forward.
-            // For safety, we only add it if we know we successfully scheduled
-            // the removal.
-            if (ScheduleAURemovalTask()) {
-                sddl += L"(A;;GRGW;;;AU)";
+        else if (bAdminOnly) {
+            status = DelAuthenticatedUsers(groupName);
+            if (status != NERR_Success) {
+                error = static_cast<DWORD>(status);
+                break;
             }
         }
 
+		if (bGroupCreated && !bAdminOnly) {
+			// If we created the group, any currently-logged-in users won't
+			// have the group in their token. Distribution licensees and system
+			// admins ought to understand that and do a login/logout to refresh
+			// their token, but in the common case where all users are allowed,
+			// we want people to be able to use Npcap immediately, so we add
+			// Authenticated Users to the device class ACL and schedule a task
+			// to remove it at next boot, since all tokens will be new from
+			// then forward.
+			// For safety, we only add it if we know we successfully scheduled
+			// the removal.
+			if (ScheduleAURemovalTask()) {
+				bAddAUtoSDDL = TRUE;
+			}
+		}
 
-        // 4. Set the device-class security descriptor.
-        //
-        // SPCRP_SECURITY_SDS expects an SDDL string. The buffer size
-        // includes the terminating null character.
-        const DWORD sddlSize = static_cast<DWORD>(
-                sddl.size() * sizeof(wchar_t) + sizeof(wchar_t));
-
-        if (!SetupDiSetClassRegistryPropertyW(
-                    &guidClassNPF,
-                    SPCRP_SECURITY_SDS,
-                    reinterpret_cast<const BYTE *>(sddl.c_str()),
-                    sddlSize,
-                    0,
-                    nullptr)) {
-            error = GetLastError();
-            break;
-        }
-
-        return TRUE;
+		if (ConfigureNpcapDeviceClass(groupName, errorOut, bAddAUtoSDDL))
+		{
+			return TRUE;
+		}
     } while (FALSE);
 
     if (bGroupCreated) {

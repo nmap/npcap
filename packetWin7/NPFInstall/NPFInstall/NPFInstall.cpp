@@ -99,7 +99,7 @@ _T("  -iw\t\t\t: Install the WFP callout driver\n") \
 _T("  -uw\t\t\t: Uninstall the WFP callout driver\n") \
 _T("  -ia\t\t\t: Install admin_only device class ACL\n") \
 _T("  -ip\t\t\t: Install permissive device class ACL\n") \
-_T("  -up\t\t\t: Revert to admin_only device class ACL\n") \
+_T("  -up\t\t\t: Remove AU from device class ACL and delete NpcapRemoveAuFromACL task\n") \
 _T("  -il\t\t\t: Install \"Npcap loopback adapter\"\n") \
 _T("  -ul\t\t\t: Uninstall \"Npcap loopback adapter\"\n") \
 _T("  -r\t\t\t: Restart all bindings\n") \
@@ -321,7 +321,15 @@ int _tmain(int argc, _TCHAR* argv[])
 						}
 						break;
 					case _T('p'):
-						nStatus = DeleteAURemovalTask() ? 1 : -1;
+						if (!RemoveAUFromNpcapDeviceClass(&err))
+						{
+							_tprintf(_T("Error configuring security for the Npcap device class: %08x"),
+									err);
+							nStatus = err;
+						}
+						else {
+							nStatus = DeleteAURemovalTask() ? 1 : -1;
+						}
 						break;
 					default:
 						_tprintf(STR_INVALID_PARAMETER);
