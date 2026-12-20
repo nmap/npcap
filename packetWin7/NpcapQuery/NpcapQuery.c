@@ -40,6 +40,14 @@ VOID hexDump(PVOID pMem, ULONG Len)
 	_tprintf(_T("\n"));
 }
 
+/* Driver versions before 1.60 require a different OID buffer length
+ * calculation. This is only relevant for /prior_driver=yes, which only affects
+ * versions of Windows older than Windows 10. */
+static BOOL bOidLenCompat = FALSE;
+#define PACKET_COMPAT_OID_LEN_DIFF (sizeof(PACKET_OID_DATA) - 1 - PACKET_OID_DATA_LENGTH(0))
+#define PACKET_COMPAT_OID_LEN(_L) ( PACKET_OID_DATA_LENGTH(_L) + ( \
+			bOidLenCompat ? PACKET_COMPAT_OID_LEN_DIFF : 0))
+
 DWORD doPacketGetInfo(LPADAPTER pAd, ULONG ulID, PVOID pInfo, ULONG infoLen)
 {
 	PUCHAR IoCtlBuffer = NULL;
@@ -300,10 +308,17 @@ int main()
 	// Obtain the name of the adapters installed on this machine
 	//
 
+    LPCSTR driverVersion = PacketGetDriverVersion();
 	_tprintf(_T("Packet.dll test application.\n"));
-       	_tprintf(_T("Library version: %hs\n"), PacketGetVersion());
-       	_tprintf(_T("Driver version: %hs\n"), PacketGetDriverVersion());
-	
+	_tprintf(_T("Library version: %hs\n"), PacketGetVersion());
+	_tprintf(_T("Driver version: %hs\n"), driverVersion);
+
+	// Check if older than 1.60
+	if (driverVersion[0] == '1' && driverVersion[1] == '.'
+			&& driverVersion[2] < '6') {
+		bOidLenCompat = TRUE;
+	}
+
 	ULONG ulInfo = 0;
 	USHORT usStat[2] = {0};
 	PULONG pulWhere = NULL;
