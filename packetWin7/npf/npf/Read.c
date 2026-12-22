@@ -968,29 +968,48 @@ NPF_SendEx(
 
 	TRACE_ENTER();
 
-	if (NPF_StartUsingBinding(pFiltMod, bAtDispatchLevel)) {
-		if (pFiltMod->OpsState == OpsEnabled
-#ifdef HAVE_WFP_LOOPBACK_SUPPORT
-				&& NT_VERIFY(!pFiltMod->Loopback)
-#endif
-		   )
+	if (!NPF_StartUsingBinding(pFiltMod, bAtDispatchLevel)) {
+		// Pausing. Complete NBL if possible and bail.
+		PNET_BUFFER_LIST pNetBufList = NetBufferLists;
+		ULONG ulCount = 0;
+		while (pNetBufList != NULL)
 		{
-			NPF_DoTap(pFiltMod, NetBufferLists, NULL, bAtDispatchLevel);
+			ulCount++;
+			NET_BUFFER_LIST_STATUS(pNetBufList) = NDIS_STATUS_PAUSED;
+			pNetBufList = NET_BUFFER_LIST_NEXT_NBL(pNetBufList);
 		}
-		NPF_StopUsingBinding(pFiltMod, bAtDispatchLevel);
+		NPF_TrackReceives(pFiltMod, ulCount, bAtDispatchLevel);
+		NdisFSendNetBufferListsComplete(pFiltMod->AdapterHandle,
+				NetBufferLists,
+				(bAtDispatchLevel ? NDIS_SEND_COMPLETE_FLAGS_DISPATCH_LEVEL : 0)
+#if NDIS_SUPPORT_NDIS630
+				| (NDIS_TEST_SEND_FLAG(SendFlags, NDIS_SEND_FLAGS_SWITCH_SINGLE_SOURCE)
+					? NDIS_SEND_COMPLETE_FLAGS_SWITCH_SINGLE_SOURCE
+					: 0)
+#endif
+				);
+		TRACE_EXIT();
+		return;
+	}
+
+	if (pFiltMod->OpsState == OpsEnabled
+#ifdef HAVE_WFP_LOOPBACK_SUPPORT
+			&& NT_VERIFY(!pFiltMod->Loopback)
+#endif
+	   )
+	{
+		NPF_DoTap(pFiltMod, NetBufferLists, NULL, bAtDispatchLevel);
 	}
 
 	NdisFSendNetBufferLists(pFiltMod->AdapterHandle, NetBufferLists, PortNumber, SendFlags);
 
-	if (NPF_StartUsingBinding(pFiltMod, bAtDispatchLevel)) {
-		LARGE_INTEGER EndTime = KeQueryPerformanceCounter(NULL);
-		PTime.QuadPart = EndTime.QuadPart - PTime.QuadPart;
-		CalculateEMA(pFiltMod->TimeInSend, PTime);
-		if (bAtDispatchLevel) {
-			CalculateEMA(pFiltMod->TimeAtDPC, PTime);
-		}
-		NPF_StopUsingBinding(pFiltMod, bAtDispatchLevel);
+	LARGE_INTEGER EndTime = KeQueryPerformanceCounter(NULL);
+	PTime.QuadPart = EndTime.QuadPart - PTime.QuadPart;
+	CalculateEMA(pFiltMod->TimeInSend, PTime);
+	if (bAtDispatchLevel) {
+		CalculateEMA(pFiltMod->TimeAtDPC, PTime);
 	}
+	NPF_StopUsingBinding(pFiltMod, bAtDispatchLevel);
 	TRACE_EXIT();
 }
 
@@ -1015,8 +1034,22 @@ NPF_TapEx(
 
 	UNREFERENCED_PARAMETER(PortNumber);
 
-	if (NPF_StartUsingBinding(pFiltMod, bAtDispatchLevel)) {
-		if (pFiltMod->OpsState == OpsEnabled
+	if (!NPF_StartUsingBinding(pFiltMod, bAtDispatchLevel)) {
+		// Pausing. Return NBL if possible and bail.
+		NET_BUFFER_LIST_STATUS(NetBufferLists) = NDIS_STATUS_PAUSED;
+		if (NDIS_TEST_RECEIVE_CAN_PEND(ReceiveFlags))
+		{
+			// no NDIS_RECEIVE_FLAGS_RESOURCES in ReceiveFlags
+			NdisFReturnNetBufferLists(
+					pFiltMod->AdapterHandle,
+					NetBufferLists,
+					bAtDispatchLevel ? NDIS_RETURN_FLAGS_DISPATCH_LEVEL : 0);
+		}
+		TRACE_EXIT();
+		return;
+	}
+
+	if (pFiltMod->OpsState == OpsEnabled
 			// If this is a Npcap-sent packet being looped back, then it has already been captured.
 #ifdef HAVE_WFP_LOOPBACK_SUPPORT
 			&& NT_VERIFY(!pFiltMod->Loopback)
@@ -1024,17 +1057,15 @@ NPF_TapEx(
 			&& !(NdisTestNblFlag(NetBufferLists, NDIS_NBL_FLAGS_IS_LOOPBACK_PACKET)
 				&& NetBufferLists->SourceHandle == pFiltMod->AdapterHandle)
 
-		   )
-		{
-			NPF_DoTap(pFiltMod, NetBufferLists, NULL, bAtDispatchLevel);
-		}
-		NPF_StopUsingBinding(pFiltMod, bAtDispatchLevel);
+	 )
+	{
+		NPF_DoTap(pFiltMod, NetBufferLists, NULL, bAtDispatchLevel);
 	}
 
 	/* NdisFIndicateReceiveNetBufferLists only if not BlockRxPath
-	 *			|CAN_PEND	|CANNOT_PEND
-	 * BlockRxPath yes	|no		| no
-	 * BlockRxPath no	|yes		| yes
+	 *                 | CAN_PEND | CANNOT_PEND
+	 * BlockRxPath yes | no       | no
+	 * BlockRxPath no  | yes      | yes
 	 */
 #ifdef HAVE_RX_SUPPORT
 	if (!pFiltMod->BlockRxPath)
@@ -1057,9 +1088,9 @@ NPF_TapEx(
 #ifdef HAVE_RX_SUPPORT
 	}
 	/* NdisFReturnNetBufferLists can only be called if NDIS_TEST_RECEIVE_CAN_PEND
-	 *			|CAN_PEND	|CANNOT_PEND
-	 * BlockRxPath yes	|yes		| no
-	 * BlockRxPath no	|no		| no
+	 *                 | CAN_PEND | CANNOT_PEND
+	 * BlockRxPath yes | yes      | no
+	 * BlockRxPath no  | no       | no
 	 */
 	else if (NDIS_TEST_RECEIVE_CAN_PEND(ReceiveFlags))
 	{
@@ -1070,15 +1101,14 @@ NPF_TapEx(
 				bAtDispatchLevel ? NDIS_RETURN_FLAGS_DISPATCH_LEVEL : 0);
 	}
 #endif
-	if (NPF_StartUsingBinding(pFiltMod, bAtDispatchLevel)) {
-		LARGE_INTEGER EndTime = KeQueryPerformanceCounter(NULL);
-		PTime.QuadPart = EndTime.QuadPart - PTime.QuadPart;
-		CalculateEMA(pFiltMod->TimeInRecv, PTime);
-		if (bAtDispatchLevel) {
-			CalculateEMA(pFiltMod->TimeAtDPC, PTime);
-		}
-		NPF_StopUsingBinding(pFiltMod, bAtDispatchLevel);
+
+	LARGE_INTEGER EndTime = KeQueryPerformanceCounter(NULL);
+	PTime.QuadPart = EndTime.QuadPart - PTime.QuadPart;
+	CalculateEMA(pFiltMod->TimeInRecv, PTime);
+	if (bAtDispatchLevel) {
+		CalculateEMA(pFiltMod->TimeAtDPC, PTime);
 	}
+	NPF_StopUsingBinding(pFiltMod, bAtDispatchLevel);
 
 	TRACE_EXIT();
 }

@@ -1118,6 +1118,7 @@ Return Value:
 	PNET_BUFFER_LIST    pPrevNetBufList = NULL;
 	PNPCAP_FILTER_MODULE pFiltMod = (PNPCAP_FILTER_MODULE) FilterModuleContext;
 	BOOLEAN bAtDispatchLevel = NDIS_TEST_SEND_AT_DISPATCH_LEVEL(SendCompleteFlags);
+	ULONG ulCount = 0;
 
 	TRACE_ENTER();
 	/* This callback is used for NDIS LWF as well as WFP/loopback */
@@ -1140,6 +1141,7 @@ Return Value:
 		{
 			// No match, just move down.
 			pPrevNetBufList = pNBL;
+			ulCount++;
 			continue;
 		}
 		// this is our self-sent packets
@@ -1161,6 +1163,10 @@ Return Value:
 	// Send complete any NBLS that are left (didn't originate with us)
 	if (NetBufferLists != NULL) {
 		NdisFSendNetBufferListsComplete(pFiltMod->AdapterHandle, NetBufferLists, SendCompleteFlags);
+		NPF_ReleaseTrackedReceives(pFiltMod, ulCount, bAtDispatchLevel);
+	}
+	else {
+		NT_ASSERT(ulCount == 0);
 	}
 
 	TRACE_EXIT();
