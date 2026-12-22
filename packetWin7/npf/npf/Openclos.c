@@ -245,11 +245,9 @@ NPF_StopUsingBinding(
 	_Analysis_suppress_lock_checking_(*pFiltMod)
 	NT_ASSERT(pFiltMod != NULL);
 	//
-	//  There is no risk in calling this function from abobe passive level
+	//  There is no risk in calling this function from above passive level
 	//  (i.e. DISPATCH, in this driver) as we acquire a spinlock and decrement a
 	//  counter.
-	//
-	//	ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
 	FILTER_ACQUIRE_LOCK(&pFiltMod->AdapterHandleLock, AtDispatchLevel);
 
@@ -2320,6 +2318,7 @@ NPF_AttachAdapter(
 		}
 
 		returnStatus = STATUS_SUCCESS;
+        pFiltMod->AdapterHandleUsageCounter = 1;
 		pFiltMod->AdapterBindingStatus = FilterPaused;
 		NPF_AddToFilterModuleArray(pFiltMod);
 		// If any handles are running, enable ops again.
@@ -2581,6 +2580,12 @@ NOTE: Called at PASSIVE_LEVEL and the filter is in paused state
 	}
 
 	INFO_DBG("pFiltMod(%p)->AdapterHandleUsageCounter == %lu\n", pFiltMod, pFiltMod->AdapterHandleUsageCounter);
+    // Equivalent to StopUsingBinding:
+	FILTER_ACQUIRE_LOCK(&pFiltMod->AdapterHandleLock, AtDispatchLevel);
+	NT_ASSERT(pFiltMod->AdapterHandleUsageCounter > 0);
+	pFiltMod->AdapterHandleUsageCounter--;
+	FILTER_RELEASE_LOCK(&pFiltMod->AdapterHandleLock, AtDispatchLevel);
+
 	while (pFiltMod->AdapterHandleUsageCounter > 0)
 	{
 		NdisMSleep(100);
