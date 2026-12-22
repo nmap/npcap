@@ -145,7 +145,7 @@ int _tmain(int argc, _TCHAR* argv[])
 	if (argc <= 1 || argc > 3)
 	{
 		_tprintf(STR_COMMAND_USAGE);
-		return trace_exit(0);
+		return trace_exit(-1);
 	}
 
 	for (int i = 1; i < argc; i++)
