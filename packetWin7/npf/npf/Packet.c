@@ -544,6 +544,7 @@ DriverEntry(
 			}
 			pFiltMod->Loopback = TRUE;
 			pFiltMod->EtherHeader = !g_pDriverExtension->bDltNullMode;
+			pFiltMod->AdapterHandleUsageCounter = 1; // Decremented by NPF_DetachAdapter
 			pFiltMod->AdapterBindingStatus = FilterRunning;
 			pFiltMod->MaxFrameSize = NPF_LOOPBACK_INTERFACR_MTU + (
 					pFiltMod->EtherHeader ? ETHER_HDR_LEN : DLT_NULL_HDR_LEN
