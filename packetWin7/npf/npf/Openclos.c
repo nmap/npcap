@@ -2581,10 +2581,10 @@ NOTE: Called at PASSIVE_LEVEL and the filter is in paused state
 
 	INFO_DBG("pFiltMod(%p)->AdapterHandleUsageCounter == %lu\n", pFiltMod, pFiltMod->AdapterHandleUsageCounter);
     // Equivalent to StopUsingBinding:
-	FILTER_ACQUIRE_LOCK(&pFiltMod->AdapterHandleLock, AtDispatchLevel);
+	FILTER_ACQUIRE_LOCK(&pFiltMod->AdapterHandleLock, FALSE);
 	NT_ASSERT(pFiltMod->AdapterHandleUsageCounter > 0);
 	pFiltMod->AdapterHandleUsageCounter--;
-	FILTER_RELEASE_LOCK(&pFiltMod->AdapterHandleLock, AtDispatchLevel);
+	FILTER_RELEASE_LOCK(&pFiltMod->AdapterHandleLock, FALSE);
 
 	while (pFiltMod->AdapterHandleUsageCounter > 0)
 	{
