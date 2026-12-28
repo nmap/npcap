@@ -142,39 +142,41 @@ int _tmain(int argc, _TCHAR* argv[])
 	PTSTR theArg = NULL;
 	DWORD err = 0;
 
-	if (argc <= 1 || argc > 3)
+	if (argc <= 1)
 	{
 		_tprintf(STR_COMMAND_USAGE);
 		return trace_exit(-1);
 	}
 
 	for (int i = 1; i < argc; i++)
-	{
-		TRACE_PRINT2("_tmain: executing, argv[%d] = %s.", i, argv[i]);
-		if (argv[i][0] == _T('-')) {
-			if (argv[i][1] == _T('n') && argv[i][2] == _T('\0')) {
-				// -n
-				bNoWindow = TRUE;
-			}
-            else if (argv[i][1] == _T('p') && argv[i][2] == _T('\0')) {
-                // -p
-                _tcscpy_s(szComponentId, 128, _T("INSECURE_NPCAP"));
+    {
+        TRACE_PRINT2("_tmain: executing, argv[%d] = %s.", i, argv[i]);
+        if (argv[i][0] != _T('-')) {
+            nStatus = -1;
+            break;
+        }
+        if (argv[i][1] == _T('n') && argv[i][2] == _T('\0')) {
+            // -n
+            bNoWindow = TRUE;
+        }
+        else if (argv[i][1] == _T('p') && argv[i][2] == _T('\0')) {
+            // -p
+            _tcscpy_s(szComponentId, 128, _T("INSECURE_NPCAP"));
+        }
+        else if (argv[i][1] != _T('\0')) {
+            if (theArg != NULL) {
+                // only one command at a time!
+                nStatus = -1;
+                break;
             }
-			else if (argv[i][1] != _T('\0')) {
-				if (theArg != NULL) {
-					// only one command at a time!
-					nStatus = -1;
-					break;
-				}
-				theArg = argv[i];
-				if (theArg[2] == _T('2') && theArg[3] == _T('\0')) {
-					// -i2, -r2, etc.
-					bWiFiService = TRUE;
-					theArg[2] = _T('\0');
-				}
-			}
-		}
-	}
+            theArg = argv[i];
+            if (theArg[2] == _T('2') && theArg[3] == _T('\0')) {
+                // -i2, -r2, etc.
+                bWiFiService = TRUE;
+                theArg[2] = _T('\0');
+            }
+        }
+    }
 
 	if (bNoWindow)
 	{
