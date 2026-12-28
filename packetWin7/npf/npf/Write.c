@@ -582,7 +582,7 @@ NPF_Write(
 				INFO_DBG("NPF_Write::SendToRxPath, Open->pFiltMod->AdapterHandle=%p, pNetBufferList=%p\n", Open->pFiltMod->AdapterHandle, pNetBufferList);
 				// pretend to receive these packets from network and indicate them to upper layers
 				RESERVED(pNetBufferList)->bReceivePath = Open->bSendToRx;
-				NPF_TrackReceives(Open->pFiltMod, 1, NPF_IRQL_UNKNOWN);
+				NPF_TrackNBLs(Open->pFiltMod, 1, NPF_IRQL_UNKNOWN);
 				NdisFIndicateReceiveNetBufferLists(
 					Open->pFiltMod->AdapterHandle,
 					pNetBufferList,
@@ -940,7 +940,7 @@ NTSTATUS NPF_BufferedWrite(
 			{
 				INFO_DBG("NPF_BufferedWrite::SendToRxPath, Open->pFiltMod->AdapterHandle=%p, pNetBufferList=%p\n", Open->pFiltMod->AdapterHandle, pNetBufferList);
 				// pretend to receive these packets from network and indicate them to upper layers
-				NPF_TrackReceives(Open->pFiltMod, 1, NPF_IRQL_UNKNOWN);
+				NPF_TrackNBLs(Open->pFiltMod, 1, NPF_IRQL_UNKNOWN);
 				NdisFIndicateReceiveNetBufferLists(
 					Open->pFiltMod->AdapterHandle,
 					pNetBufferList,
@@ -1163,7 +1163,7 @@ Return Value:
 	// Send complete any NBLS that are left (didn't originate with us)
 	if (NetBufferLists != NULL) {
 		NdisFSendNetBufferListsComplete(pFiltMod->AdapterHandle, NetBufferLists, SendCompleteFlags);
-		NPF_ReleaseTrackedReceives(pFiltMod, ulCount, bAtDispatchLevel);
+		NPF_ReleaseTrackedNBLs(pFiltMod, ulCount, bAtDispatchLevel);
 	}
 	else {
 		NT_ASSERT(ulCount == 0);

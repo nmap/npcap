@@ -262,7 +262,7 @@ NPF_StopUsingBinding(
 
 _Use_decl_annotations_
 VOID
-NPF_TrackReceives(
+NPF_TrackNBLs(
 		PNPCAP_FILTER_MODULE pFiltMod,
 	       	ULONG NumberOfNBLs,
 	      	BOOLEAN AtDispatchLevel)
@@ -279,7 +279,7 @@ NPF_TrackReceives(
 }
 
 _Use_decl_annotations_
-VOID NPF_ReleaseTrackedReceives(
+VOID NPF_ReleaseTrackedNBLs(
 		PNPCAP_FILTER_MODULE pFiltMod,
 	       	ULONG NumberOfNBLs,
 	       	BOOLEAN AtDispatchLevel)
@@ -3150,7 +3150,7 @@ Arguments:
 	while (pNBL = NET_BUFFER_LIST_NEXT_NBL(pNBL)) {
 		NumberOfNBLs++;
 	}
-	NPF_ReleaseTrackedReceives(pFiltMod, NumberOfNBLs, bAtDispatchLevel);
+	NPF_ReleaseTrackedNBLs(pFiltMod, NumberOfNBLs, bAtDispatchLevel);
 
 	NetBufferLists = NPF_CleanupNBLs(pFiltMod, NetBufferLists, bAtDispatchLevel);
 

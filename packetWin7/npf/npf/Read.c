@@ -978,7 +978,7 @@ NPF_SendEx(
 			NET_BUFFER_LIST_STATUS(pNetBufList) = NDIS_STATUS_PAUSED;
 			pNetBufList = NET_BUFFER_LIST_NEXT_NBL(pNetBufList);
 		}
-		NPF_TrackReceives(pFiltMod, ulCount, bAtDispatchLevel);
+		NPF_TrackNBLs(pFiltMod, ulCount, bAtDispatchLevel);
 		NdisFSendNetBufferListsComplete(pFiltMod->AdapterHandle,
 				NetBufferLists,
 				(bAtDispatchLevel ? NDIS_SEND_COMPLETE_FLAGS_DISPATCH_LEVEL : 0)
@@ -1001,7 +1001,18 @@ NPF_SendEx(
 		NPF_DoTap(pFiltMod, NetBufferLists, NULL, bAtDispatchLevel);
 	}
 
-	NdisFSendNetBufferLists(pFiltMod->AdapterHandle, NetBufferLists, PortNumber, SendFlags);
+	// Count up the number of NBLs to track, then send them on.
+	{
+		PNET_BUFFER_LIST pNetBufList = NetBufferLists;
+		ULONG ulCount = 0;
+		while (pNetBufList != NULL)
+		{
+			ulCount++;
+			pNetBufList = NET_BUFFER_LIST_NEXT_NBL(pNetBufList);
+		}
+		NPF_TrackNBLs(pFiltMod, ulCount, bAtDispatchLevel);
+		NdisFSendNetBufferLists(pFiltMod->AdapterHandle, NetBufferLists, PortNumber, SendFlags);
+	}
 
 	LARGE_INTEGER EndTime = KeQueryPerformanceCounter(NULL);
 	PTime.QuadPart = EndTime.QuadPart - PTime.QuadPart;
@@ -1073,7 +1084,7 @@ NPF_TapEx(
 #endif
 		/* Track only receives that will result in a call to NPF_ReturnEx */
 		if (0 == (ReceiveFlags & NDIS_RECEIVE_FLAGS_RESOURCES)) {
-			NPF_TrackReceives(pFiltMod, NumberOfNetBufferLists, bAtDispatchLevel);
+			NPF_TrackNBLs(pFiltMod, NumberOfNetBufferLists, bAtDispatchLevel);
 		}
 		NdisFIndicateReceiveNetBufferLists(
 			pFiltMod->AdapterHandle,

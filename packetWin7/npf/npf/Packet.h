@@ -1264,10 +1264,10 @@ VOID NPF_StopUsingBinding(_Inout_ _Releases_shared_lock_(*_Curr_) PNPCAP_FILTER_
 
 _Pre_satisfies_(pFiltMod->AdapterBindingStatus != FilterDetached)
 _When_(AtDispatchLevel != FALSE, _IRQL_requires_(DISPATCH_LEVEL))
-VOID NPF_TrackReceives(_Inout_ PNPCAP_FILTER_MODULE pFiltMod, _In_ ULONG NumberOfNBLs,  _In_ BOOLEAN AtDispatchLevel);
+VOID NPF_TrackNBLs(_Inout_ PNPCAP_FILTER_MODULE pFiltMod, _In_ ULONG NumberOfNBLs,  _In_ BOOLEAN AtDispatchLevel);
 
 _When_(AtDispatchLevel != FALSE, _IRQL_requires_(DISPATCH_LEVEL))
-VOID NPF_ReleaseTrackedReceives(_Inout_ PNPCAP_FILTER_MODULE pFiltMod, _In_ ULONG NumberOfNBLs, _In_ BOOLEAN AtDispatchLevel);
+VOID NPF_ReleaseTrackedNBLs(_Inout_ PNPCAP_FILTER_MODULE pFiltMod, _In_ ULONG NumberOfNBLs, _In_ BOOLEAN AtDispatchLevel);
 
 _Success_(return != 0)
 _When_(AtDispatchLevel != FALSE, _IRQL_requires_(DISPATCH_LEVEL))
