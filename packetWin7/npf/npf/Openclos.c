@@ -924,6 +924,7 @@ NPF_ReleaseFilterModuleResources(
 	TRACE_ENTER();
 
 	NT_ASSERT(pFiltMod != NULL);
+	NT_ASSERT(pFiltMod->AdapterBindingStatus == FilterDetached);
 
 	if (pFiltMod->PacketPool) // Release the packet buffer pool
 	{
@@ -2318,7 +2319,6 @@ NPF_AttachAdapter(
 		}
 
 		returnStatus = STATUS_SUCCESS;
-        pFiltMod->AdapterHandleUsageCounter = 1;
 		pFiltMod->AdapterBindingStatus = FilterPaused;
 		NPF_AddToFilterModuleArray(pFiltMod);
 		// If any handles are running, enable ops again.
@@ -2330,6 +2330,7 @@ NPF_AttachAdapter(
 	while (bFalse);
 
 	if (!NT_SUCCESS(returnStatus) && pFiltMod != NULL) {
+		pFiltMod->AdapterBindingStatus = FilterDetached;
 		NPF_ReleaseFilterModuleResources(pFiltMod);
 		//
 		// Free the object itself
@@ -2580,17 +2581,15 @@ NOTE: Called at PASSIVE_LEVEL and the filter is in paused state
 	}
 
 	INFO_DBG("pFiltMod(%p)->AdapterHandleUsageCounter == %lu\n", pFiltMod, pFiltMod->AdapterHandleUsageCounter);
-    // Equivalent to StopUsingBinding:
 	FILTER_ACQUIRE_LOCK(&pFiltMod->AdapterHandleLock, FALSE);
-	NT_ASSERT(pFiltMod->AdapterHandleUsageCounter > 0);
-	pFiltMod->AdapterHandleUsageCounter--;
-	FILTER_RELEASE_LOCK(&pFiltMod->AdapterHandleLock, FALSE);
-
 	while (pFiltMod->AdapterHandleUsageCounter > 0)
 	{
+		FILTER_RELEASE_LOCK(&pFiltMod->AdapterHandleLock, FALSE);
 		NdisMSleep(100);
+		FILTER_ACQUIRE_LOCK(&pFiltMod->AdapterHandleLock, FALSE);
 	}
 	pFiltMod->AdapterBindingStatus = FilterDetached;
+	FILTER_RELEASE_LOCK(&pFiltMod->AdapterHandleLock, FALSE);
 
 	NPF_RemoveFromFilterModuleArray(pFiltMod); // Must add this, if not, SYSTEM_SERVICE_EXCEPTION BSoD will occur.
 	NPF_ReleaseFilterModuleResources(pFiltMod);
@@ -3150,8 +3149,6 @@ Arguments:
 	while (pNBL = NET_BUFFER_LIST_NEXT_NBL(pNBL)) {
 		NumberOfNBLs++;
 	}
-	NPF_ReleaseTrackedNBLs(pFiltMod, NumberOfNBLs, bAtDispatchLevel);
-
 	NetBufferLists = NPF_CleanupNBLs(pFiltMod, NetBufferLists, bAtDispatchLevel);
 
 	if (NetBufferLists != NULL) {
@@ -3159,6 +3156,8 @@ Arguments:
 		// sure the chain isn't empty (i.e., NetBufferLists!=NULL).
 		NdisFReturnNetBufferLists(pFiltMod->AdapterHandle, NetBufferLists, ReturnFlags);
 	}
+
+	NPF_ReleaseTrackedNBLs(pFiltMod, NumberOfNBLs, bAtDispatchLevel);
 
 /*	TRACE_EXIT();*/
 }
