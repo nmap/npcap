@@ -971,14 +971,11 @@ NPF_SendEx(
 	if (!NPF_StartUsingBinding(pFiltMod, bAtDispatchLevel)) {
 		// Pausing. Complete NBL if possible and bail.
 		PNET_BUFFER_LIST pNetBufList = NetBufferLists;
-		ULONG ulCount = 0;
 		while (pNetBufList != NULL)
 		{
-			ulCount++;
 			NET_BUFFER_LIST_STATUS(pNetBufList) = NDIS_STATUS_PAUSED;
 			pNetBufList = NET_BUFFER_LIST_NEXT_NBL(pNetBufList);
 		}
-		NPF_TrackNBLs(pFiltMod, ulCount, bAtDispatchLevel);
 		NdisFSendNetBufferListsComplete(pFiltMod->AdapterHandle,
 				NetBufferLists,
 				(bAtDispatchLevel ? NDIS_SEND_COMPLETE_FLAGS_DISPATCH_LEVEL : 0)
