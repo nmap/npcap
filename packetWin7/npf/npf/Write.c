@@ -732,9 +732,8 @@ NTSTATUS NPF_BufferedWrite(
 		Status = STATUS_INSUFFICIENT_RESOURCES;
 		goto NPF_BufferedWrite_End;
 	}
-	pState->PacketsPending = 0;
+	pState->PacketsPending = 1; // 1 reference for this function + 1 for each in-flight
 	NdisInitializeEvent(&pState->WriteCompleteEvent);
-	NdisResetEvent(&pState->WriteCompleteEvent);
 
 	// WinPcap emulation: loop back injected packets if anyone's listening.
 	// Except when NPF_DISABLE_LOOPBACK is chosen, then don't loop back.
@@ -845,7 +844,6 @@ NTSTATUS NPF_BufferedWrite(
 		pNetBufferList->SourceHandle = Open->pFiltMod->AdapterHandle;
 
 		NpfInterlockedIncrement(&pState->PacketsPending);
-		NdisResetEvent(&pState->WriteCompleteEvent);
 
 		if (StartTicks.QuadPart == 0)
 		{
@@ -966,9 +964,15 @@ NTSTATUS NPF_BufferedWrite(
 		Pos = ulDataOffset + pHdr->caplen;
 	}
 
-	while (pState->PacketsPending > 0) {
+	// Release our own reference. If it's not the last one, wait for the last one.
+	// TODO: Determine if we want to wait. If not, NPF_FreePackets can free
+	// pState if it decrements PacketsPending to 0.
+	if (0 != NpfInterlockedDecrement(&pState->PacketsPending))
+	{
 		NdisWaitEvent(&pState->WriteCompleteEvent, 0);
 	}
+	// Now all references are gone.
+	NT_ASSERT(pState->PacketsPending == 0);
 	ExFreePoolWithTag(pState, NPF_BUFFERED_WRITE_TAG);
 
 	*Written = Pos;
