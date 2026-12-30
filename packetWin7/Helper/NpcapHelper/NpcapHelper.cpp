@@ -584,6 +584,7 @@ unsigned int __stdcall InstanceThread(void *lpvParam)
 	DWORD dwRet = ERROR_SUCCESS;
 	BOOL fSuccess = FALSE;
 	HANDLE hPipe = INVALID_HANDLE_VALUE;
+	HANDLE hClientProcess = INVALID_HANDLE_VALUE;
 	TRACE_ENTER("InstanceThread");
 
 	// Do some extra error checking since the app will keep running even if this
@@ -614,7 +615,6 @@ unsigned int __stdcall InstanceThread(void *lpvParam)
 	// The process itself may not be running as the same user that we allowed
 	// to access the pipe, but that is okay. We want to allow that sort of
 	// impersonation/delegation.
-	HANDLE hClientProcess = INVALID_HANDLE_VALUE;
 	do {
 		ULONG clientPID = 0;
 		if (!GetNamedPipeClientProcessId(hPipe, &clientPID))
