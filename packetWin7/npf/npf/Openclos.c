@@ -740,9 +740,13 @@ NPF_StartUsingOpenInstance(
 				// This is used for timestamp conversion.
 				TIME_SYNCHRONIZE(&pOpen->start);
 
+				// NPF_RegisterBpf requires OpenRunning, so set that here
+				// first. We hold OpenInUseLock, so no problem setting it
+				// before the BpfProgram is registered.
+				pOpen->OpenStatus = OpenRunning;
+
 				// Insert a null filter (accept all)
 				NPF_RegisterBpf(pOpen->pFiltMod, pOpen->BpfProgram);
-				pOpen->OpenStatus = OpenRunning;
 			}
 			else
 			{
