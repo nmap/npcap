@@ -672,13 +672,12 @@ NPF_UnregisterBpf(
 /* State table. SUCCESS = PendingIrps[MaxState]++
  *               \  MaxState
  *                \ --------
- * OpenStatus      \  OpenRunning | OpenInitializing | OpenAttached | OpenDetached | OpenClosed
- * -----------------|-------------|------------------|--------------|--------------|-----------
- * OpenRunning      | SUCCESS     | BUG              | SUCCESS      | SUCCESS      | BUG
- * OpenInitializing | Wait        | BUG              | SUCCESS      | SUCCESS      | BUG
- * OpenAttached     | EnableOps   | BUG              | SUCCESS      | SUCCESS      | BUG
- * OpenDetached     | FAIL        | BUG              | FAIL         | SUCCESS      | BUG
- * OpenClosed       | FAIL        | BUG              | FAIL         | FAIL         | BUG
+ * OpenStatus      \  OpenRunning | OpenAttached | OpenDetached | OpenClosed
+ * -----------------|-------------|--------------|--------------|-----------
+ * OpenRunning      | SUCCESS     | SUCCESS      | SUCCESS      | BUG
+ * OpenAttached     | EnableOps   | SUCCESS      | SUCCESS      | BUG
+ * OpenDetached     | FAIL        | FAIL         | SUCCESS      | BUG
+ * OpenClosed       | FAIL        | FAIL         | FAIL         | BUG
  */
 _Use_decl_annotations_
 BOOLEAN
@@ -687,9 +686,9 @@ NPF_StartUsingOpenInstance(
 {
 	BOOLEAN returnStatus = TRUE;
 	BOOLEAN bAttached = FALSE;
-	NDIS_EVENT Event;
 
-	if (!NT_VERIFY(MaxState < OpenClosed && MaxState != OpenInitializing))
+	// No IRPs can be pending for OpenClosed or higher state.
+	if (!NT_VERIFY(MaxState < OpenClosed))
 	{
 		ERROR_DBG("Invalid MaxState: %d\n", MaxState);
 		return FALSE;
@@ -704,6 +703,12 @@ NPF_StartUsingOpenInstance(
 
 	// Have to hold this lock before checking/using pOpen->pFiltMod
 	FILTER_ACQUIRE_LOCK(&pOpen->OpenInUseLock, AtDispatchLevel);
+
+	if (MaxState < pOpen->OpenStatus && pOpen->StatusDemoting) {
+		FILTER_RELEASE_LOCK(&pOpen->OpenInUseLock, AtDispatchLevel);
+		WARNING_DBG("Can't use Open at %d during downward transition\n", MaxState);
+		return FALSE;
+	}
 
 	// Do we need an attached adapter?
 	if (MaxState <= OpenAttached)
@@ -724,64 +729,62 @@ NPF_StartUsingOpenInstance(
 		NT_ASSERT(!AtDispatchLevel);
 		if (AtDispatchLevel) {
 			// This is really bad! We should never be able to get here.
-			ERROR_DBG("CRITICAL ERROR: called at DISPATCH_LEVEL\n");
-			returnStatus = FALSE;
-		}
-		else if (pOpen->OpenStatus == OpenAttached)
-		{
-			pOpen->OpenStatus = OpenInitializing;
 			FILTER_RELEASE_LOCK(&pOpen->OpenInUseLock, AtDispatchLevel);
-			returnStatus = NT_SUCCESS(NPF_EnableOps(pOpen->pFiltMod));
-			FILTER_ACQUIRE_LOCK(&pOpen->OpenInUseLock, AtDispatchLevel);
-
-			if (returnStatus)
-			{
-				// Get the absolute value of the system boot time.
-				// This is used for timestamp conversion.
-				TIME_SYNCHRONIZE(&pOpen->start);
-
-				// NPF_RegisterBpf requires OpenRunning, so set that here
-				// first. We hold OpenInUseLock, so no problem setting it
-				// before the BpfProgram is registered.
-				pOpen->OpenStatus = OpenRunning;
-
-				// Insert a null filter (accept all)
-				NPF_RegisterBpf(pOpen->pFiltMod, pOpen->BpfProgram);
-			}
-			else
-			{
-				pOpen->OpenStatus = OpenAttached;
-			}
+			ERROR_DBG("CRITICAL ERROR: called at DISPATCH_LEVEL\n");
+			return FALSE;
 		}
-		else if (pOpen->OpenStatus == OpenInitializing)
+		if (pOpen->OpenStatus == OpenAttached)
 		{
-			// Wait until it's ready...
-			NdisInitializeEvent(&Event);
-			NdisResetEvent(&Event);
-			// Wait for other thread to finish enabling
-			while (pOpen->OpenStatus == OpenInitializing)
-			{
+			if (!pOpen->StatusInitializing) {
+				pOpen->StatusInitializing = TRUE;
 				FILTER_RELEASE_LOCK(&pOpen->OpenInUseLock, AtDispatchLevel);
-				INFO_DBG("Waiting, OpenStatus = %d\n", pOpen->OpenStatus);
-				NdisWaitEvent(&Event, 1);
+				returnStatus = NT_SUCCESS(NPF_EnableOps(pOpen->pFiltMod));
 				FILTER_ACQUIRE_LOCK(&pOpen->OpenInUseLock, AtDispatchLevel);
+
+				if (returnStatus)
+				{
+					// Get the absolute value of the system boot time.
+					// This is used for timestamp conversion.
+					TIME_SYNCHRONIZE(&pOpen->start);
+
+					// NPF_RegisterBpf requires OpenRunning, so set that here
+					// first. We hold OpenInUseLock, so no problem setting it
+					// before the BpfProgram is registered.
+					ExReInitializeRundownProtection(&pOpen->PendingIrps[OpenRunning]);
+					InterlockedExchange((LONG *)&pOpen->OpenStatus, (LONG)OpenRunning);
+
+					// Insert a null filter (accept all)
+					NPF_RegisterBpf(pOpen->pFiltMod, pOpen->BpfProgram);
+				}
+				pOpen->StatusInitializing = FALSE;
+			}
+			else // Another thread is initializing.
+			{
+				// Wait until it's ready...
+				while (pOpen->StatusInitializing)
+				{
+					FILTER_RELEASE_LOCK(&pOpen->OpenInUseLock, AtDispatchLevel);
+					INFO_DBG("Waiting, OpenStatus = %d\n", pOpen->OpenStatus);
+					NdisMSleep(100);
+					FILTER_ACQUIRE_LOCK(&pOpen->OpenInUseLock, AtDispatchLevel);
+				}
 			}
 		}
 	}
 
 	INFO_DBG("OpenStatus = %d; MaxState = %d\n", pOpen->OpenStatus, MaxState);
 	returnStatus = returnStatus && (pOpen->OpenStatus <= MaxState);
-	if (returnStatus)
+	if (returnStatus && ExAcquireRundownProtection(&pOpen->PendingIrps[MaxState]))
 	{
-		NT_ASSERT(MaxState < OpenClosed); // No IRPs can be pending for OpenClosed or higher state.
-		pOpen->PendingIrps[MaxState]++;
 		_Analysis_assume_lock_acquired_(pOpen->PendingIrps[MaxState]);
 		_Analysis_assume_lock_not_held_(*pOpen->pFiltMod); // shadowed by the PendingIrps[MaxState] "lock"
 	}
-	else if (bAttached)
+	else
 	{
 		// Failed to change OpenStatus, so have to release/deref the adapter binding, too.
-		NPF_StopUsingBinding(pOpen->pFiltMod, TRUE);
+		if (bAttached) {
+			NPF_StopUsingBinding(pOpen->pFiltMod, TRUE);
+		}
 	}
 	FILTER_RELEASE_LOCK(&pOpen->OpenInUseLock, AtDispatchLevel);
 
@@ -800,16 +803,13 @@ NPF_StopUsingOpenInstance(
 {
 	_Analysis_suppress_lock_checking_(pOpen->PendingIrps[MaxState]);
 	_Analysis_suppress_lock_checking_(*pOpen->pFiltMod);
-	FILTER_ACQUIRE_LOCK(&pOpen->OpenInUseLock, AtDispatchLevel);
 	NT_ASSERT(MaxState < OpenClosed);
-	NT_ASSERT(pOpen->PendingIrps[MaxState] > 0);
-	pOpen->PendingIrps[MaxState]--;
+	ExReleaseRundownProtection(&pOpen->PendingIrps[MaxState]);
 
 	if (MaxState <= OpenAttached)
 	{
 		NPF_StopUsingBinding(pOpen->pFiltMod, AtDispatchLevel);
 	}
-	FILTER_RELEASE_LOCK(&pOpen->OpenInUseLock, AtDispatchLevel);
 }
 
 //-------------------------------------------------------------------
@@ -821,48 +821,36 @@ NPF_DemoteOpenStatus(
 	OPEN_STATE NewState
 	)
 {
+	OPEN_STATE state;
+	NT_ASSERT(NewState <= OpenClosed);
+	NT_ASSERT(NewState >= OpenDetached);
 	if (pOpen->OpenStatus == OpenClosed) {
 		// No change
 		return OpenClosed;
 	}
+	FILTER_ACQUIRE_LOCK(&pOpen->OpenInUseLock, FALSE);
+	pOpen->StatusDemoting = TRUE;
 	OPEN_STATE OldState = InterlockedExchange((LONG *)&pOpen->OpenStatus, (LONG) NewState);
 
 	NT_ASSERT(NewState > OldState);
+	FILTER_RELEASE_LOCK(&pOpen->OpenInUseLock, FALSE);
 	INFO_DBG("Open %p: %d -> %d\n", pOpen, OldState, NewState);
 
-	return OldState;
-}
-
-//-------------------------------------------------------------------
-
-_IRQL_requires_(PASSIVE_LEVEL)
-VOID NPF_OpenWaitPendingIrps(
-		_At_(pOpen->OpenStatus, _In_range_(OpenDetached,OpenClosed))
-	_In_ POPEN_INSTANCE pOpen
-	)
-{
-	NDIS_EVENT Event;
-	OPEN_STATE state;
-
-	NdisInitializeEvent(&Event);
-	NdisResetEvent(&Event);
-
-	NdisAcquireSpinLock(&pOpen->OpenInUseLock);
-	NT_ASSERT(pOpen->OpenStatus <= OpenClosed);
-	NT_ASSERT(pOpen->OpenStatus >= OpenDetached);
+	if (pOpen->ReadEvent != NULL)
+		KeSetEvent(pOpen->ReadEvent, 0, FALSE);
 
 	// Wait for IRPs that require an attached adapter
-	for (state = pOpen->OpenStatus - 1; state < pOpen->OpenStatus && state >= OpenRunning; state--)
+    for (state = OldState; state < NewState && state >= 0; state++)
 	{
-		while (pOpen->PendingIrps[state] > 0)
-		{
-			INFO_DBG("Open %p: %lu pending IRPS at %d\n", pOpen, pOpen->PendingIrps[state], state);
-			NdisReleaseSpinLock(&pOpen->OpenInUseLock);
-			NdisWaitEvent(&Event, 1);
-			NdisAcquireSpinLock(&pOpen->OpenInUseLock);
-		}
+		ExWaitForRundownProtectionRelease(&pOpen->PendingIrps[state]);
+		ExRundownCompleted(&pOpen->PendingIrps[state]);
 	}
-	NdisReleaseSpinLock(&pOpen->OpenInUseLock);
+	FILTER_ACQUIRE_LOCK(&pOpen->OpenInUseLock, FALSE);
+	NT_ASSERT(pOpen->OpenStatus == NewState);
+	pOpen->StatusDemoting = FALSE;
+
+	FILTER_RELEASE_LOCK(&pOpen->OpenInUseLock, FALSE);
+	return OldState;
 }
 
 //-------------------------------------------------------------------
@@ -1345,9 +1333,6 @@ NPF_Cleanup(
 	NT_ASSERT(Open != NULL);
 
 	OPEN_STATE OldState = NPF_DemoteOpenStatus(Open, OpenClosed);
-	if (Open->ReadEvent != NULL)
-		KeSetEvent(Open->ReadEvent, 0, FALSE);
-	NPF_OpenWaitPendingIrps(Open);
 
 	// If it was already marked as detached, don't try to detach it twice.
 	if (OldState < OpenDetached) {
@@ -1407,7 +1392,8 @@ NPF_AddToGroupOpenArray(
 
 	FILTER_ACQUIRE_LOCK(&pOpen->OpenInUseLock, bAtDispatchLevel);
 
-	NT_ASSERT(pOpen->OpenStatus >= OpenDetached);
+	NT_ASSERT(pOpen->OpenStatus == OpenDetached);
+	NT_ASSERT(!pOpen->StatusDemoting);
 	NT_ASSERT(pOpen->pFiltMod == NULL);
 	NT_ASSERT(pOpen->OpenInstancesEntry.Next == NULL);
 
@@ -1433,7 +1419,8 @@ NPF_AddToGroupOpenArray(
 	pOpen->bSendToRx = pFiltMod->SendToRxPath;
 	pOpen->bDot11 = pFiltMod->Dot11;
 	pOpen->bLoopback = pFiltMod->Loopback;
-	pOpen->OpenStatus = OpenAttached;
+	ExReInitializeRundownProtection(&pOpen->PendingIrps[OpenAttached]);
+	InterlockedExchange((LONG *)&pOpen->OpenStatus, (LONG)OpenAttached);
 	FILTER_RELEASE_LOCK(&pOpen->OpenInUseLock, bAtDispatchLevel);
 
 	TRACE_EXIT();
@@ -1493,20 +1480,19 @@ NPF_RemoveFromGroupOpenArray(
 
 	TRACE_ENTER();
 
+	if (!NT_VERIFY(pOpen->OpenStatus >= OpenDetached)) {
+		NPF_DemoteOpenStatus(pOpen, OpenDetached);
+	}
 	NdisAcquireSpinLock(&pOpen->OpenInUseLock);
 	pFiltMod = pOpen->pFiltMod;
 	if (!NT_VERIFY(pFiltMod)) {
 		/* This adapter was already removed, so no filter module exists.
 		 * Nothing left to do!
 		 */
-		if (!NT_VERIFY(pOpen->OpenStatus >= OpenDetached)) {
-			pOpen->OpenStatus = OpenDetached;
-		}
 		NT_ASSERT(pOpen->OpenInstancesEntry.Next == NULL);
 		NdisReleaseSpinLock(&pOpen->OpenInUseLock);
 		return;
 	}
-	pOpen->OpenStatus = max(pOpen->OpenStatus, OpenDetached);
 	NPF_UnregisterBpf(pOpen->pFiltMod, pOpen->BpfProgram);
 	pOpen->pFiltMod = NULL;
 	NdisReleaseSpinLock(&pOpen->OpenInUseLock);
@@ -1908,9 +1894,17 @@ NPF_CreateOpenObject(NDIS_HANDLE NdisHandle)
 	// so that when the IRP_MJ_CLEANUP dispatcher gets called,
 	// we can wait for those IRPs to be completed
 	// NB: no IRPs can be pending for the OpenClosed state.
-	for (OPEN_STATE state = 0; state < OpenClosed; state++)
+	Open->OpenStatus = OpenDetached;
+	Open->StatusDemoting = FALSE;
+	Open->StatusInitializing = FALSE;
+	for (OPEN_STATE state = OpenRunning; state < OpenClosed; state++)
 	{
-		Open->PendingIrps[state] = 0;
+		ExInitializeRundownProtection(&Open->PendingIrps[state]);
+		if (state < OpenDetached) {
+			// Start higher states already run down so Acquire cannot take them.
+			ExWaitForRundownProtectionRelease(&Open->PendingIrps[state]);
+			ExRundownCompleted(&Open->PendingIrps[state]);
+		}
 	}
 	NdisAllocateSpinLock(&Open->OpenInUseLock);
 	Open->OpenInstancesEntry.Next = NULL;
@@ -1919,8 +1913,6 @@ NPF_CreateOpenObject(NDIS_HANDLE NdisHandle)
 	//allocate the spinlock for the statistic counters
 	//
 	NdisAllocateSpinLock(&Open->CountersLock);
-
-	Open->OpenStatus = OpenDetached;
 
 	TRACE_EXIT();
 	return Open;
@@ -2312,12 +2304,17 @@ NPF_AttachAdapter(
 			{
 				POPEN_INSTANCE pOpen = CONTAINING_RECORD(Curr, OPEN_INSTANCE, OpenInstancesEntry);
 				// NPF_AddToGroupOpenArray handles updating MyPacketFilter and MyLookaheadSize
-				NPF_AddToGroupOpenArray(pOpen, pFiltMod, 0);
+				NPF_AddToGroupOpenArray(pOpen, pFiltMod, 0); // sets OpenStatus = OpenAttached
 				if (pOpen->ReattachStatus < OpenAttached)
 				{
 					NPF_RegisterBpf(pOpen->pFiltMod, pOpen->BpfProgram);
+					for (OPEN_STATE state = pOpen->ReattachStatus;
+							state < pOpen->OpenStatus && state >= 0; state++)
+					{
+						ExReInitializeRundownProtection(&pOpen->PendingIrps[state]);
+					}
+					InterlockedExchange((LONG *)&pOpen->OpenStatus, (LONG)pOpen->ReattachStatus);
 				}
-				pOpen->OpenStatus = pOpen->ReattachStatus;
 				Curr = PopEntryList(&ReattachOpens);
 			}
 		}
@@ -2551,14 +2548,17 @@ NOTE: Called at PASSIVE_LEVEL and the filter is in paused state
 	while (Curr != NULL)
 	{
 		pOpen = CONTAINING_RECORD(Curr, OPEN_INSTANCE, OpenInstancesEntry);
-		pOpen->ReattachStatus = NPF_DemoteOpenStatus(pOpen, OpenDetached);
-		// If it's closed, ignore it. Someone else will take it from here.
-		if (pOpen->ReattachStatus != OpenClosed) {
+		// Mark it in-use at OpenDetached so that it doesn't get closed/cleaned
+		// up by some other thread while we're detaching it.
+		// Can't use NPF_StartUsingOpenInstance because mutex acquisition
+		// requires at max APC_LEVEL and we are at DISPATCH_LEVEL.
+		if (ExAcquireRundownProtection(&pOpen->PendingIrps[OpenDetached])) {
 			PushEntryList(&DetachedOpens, Curr);
 
 			if (pOpen->ReadEvent != NULL)
 				KeSetEvent(pOpen->ReadEvent, 0, FALSE);
 		}
+		// If it's closed, ignore it. Someone else will take it from here.
 
 		Curr = PopEntryList(&pFiltMod->OpenInstances);
 	}
@@ -2576,11 +2576,25 @@ NOTE: Called at PASSIVE_LEVEL and the filter is in paused state
 	while (Curr != NULL)
 	{
 		pOpen = CONTAINING_RECORD(Curr, OPEN_INSTANCE, OpenInstancesEntry);
-		NPF_OpenWaitPendingIrps(pOpen);
+		// Because we hold a reference at OpenDetached, this won't have changed:
+		NT_ASSERT(pOpen->OpenStatus == OpenDetached);
+		pOpen->ReattachStatus = NPF_DemoteOpenStatus(pOpen, OpenDetached);
+		NT_ASSERT(pOpen->ReattachStatus != OpenClosed);
+
+		// Unregister the open's BpfProgram. Mutex required to ensure we're
+		// not modifying one that is being deleted.
+		ExAcquireFastMutex(&pOpen->BpfModifyMutex);
+		NPF_UnregisterBpf(pFiltMod, pOpen->BpfProgram);
+		ExReleaseFastMutex(&pOpen->BpfModifyMutex);
+
+		// Then unlink it from the filter module
 		NdisAcquireSpinLock(&pOpen->OpenInUseLock);
 		pOpen->pFiltMod = NULL;
 		pOpen->OpenInstancesEntry.Next = NULL;
 		NdisReleaseSpinLock(&pOpen->OpenInUseLock);
+
+		// Finally, release our own reference
+		ExReleaseRundownProtection(&pOpen->PendingIrps[OpenDetached]);
 		Curr = PopEntryList(&DetachedOpens);
 	}
 

@@ -309,7 +309,6 @@ typedef enum _FILTER_STATE
 typedef enum _OPEN_STATE
 {
 	OpenRunning, // All features available
-	OpenInitializing, // A thread is initializing features
 	OpenAttached, // Some features need to be initialized.
 	OpenDetached, // No NDIS adapter associated, most features unavailable
 	OpenClosed, // No features available, about to shut down. New IRPs rejected.
@@ -396,6 +395,7 @@ NPCAP_BPF_PROGRAM, *PNPCAP_BPF_PROGRAM;
 _Pre_satisfies_(pFiltMod == pBpfProgram->pOpen->pFiltMod)
 _Pre_satisfies_(pBpfProgram->BpfProgramsEntry.Flink == NULL)
 _Pre_satisfies_(pBpfProgram->BpfProgramsEntry.Blink == NULL)
+_Pre_satisfies_(pBpfProgram->pOpen->OpenStatus == OpenRunning)
 VOID
 NPF_RegisterBpf(
 	_In_ PNPCAP_FILTER_MODULE pFiltMod,
@@ -461,9 +461,12 @@ typedef struct _OPEN_INSTANCE
 	ULONG ResourceDropped; /// A packet is resource-dropped if there is
 		       //  insufficient memory to allocate a copy.
 
-	ULONG PendingIrps[OpenClosed]; //Counters for pending IRPs at each state. No IRPs are accepted at OpenClosed and greater.
+	/* State transition apparatus */
+	volatile OPEN_STATE OpenStatus;
+	volatile BOOLEAN StatusDemoting;
+	volatile BOOLEAN StatusInitializing;
+	EX_RUNDOWN_REF PendingIrps[OpenClosed]; //Counters for pending IRPs at each state. No IRPs are accepted at OpenClosed and greater.
 
-	OPEN_STATE OpenStatus;
 	OPEN_STATE ReattachStatus;
 	NDIS_SPIN_LOCK			OpenInUseLock;
 	ULONG TimestampMode;
@@ -1279,6 +1282,7 @@ VOID NPF_StopUsingOpenInstance(
 	       	_In_range_(OpenRunning,OpenDetached) OPEN_STATE MaxOpen,
 	       	_In_ BOOLEAN AtDispatchLevel);
 
+_IRQL_requires_max_(APC_LEVEL)
 OPEN_STATE
 NPF_DemoteOpenStatus(
 	_Inout_ POPEN_INSTANCE pOpen,
