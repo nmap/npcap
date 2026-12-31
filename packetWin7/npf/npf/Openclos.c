@@ -3111,6 +3111,14 @@ NOTE: called at PASSIVE_LEVEL
 
 //-------------------------------------------------------------------
 
+_When_(bAtDispatchLevel != FALSE, _IRQL_requires_(DISPATCH_LEVEL))
+static PNET_BUFFER_LIST
+NPF_CleanupNBLs(
+	_In_ PNPCAP_FILTER_MODULE pFiltMod,
+	_In_ PNET_BUFFER_LIST NetBufferLists,
+	_In_ BOOLEAN bAtDispatchLevel
+	);
+
 _Use_decl_annotations_
 VOID
 NPF_ReturnEx(
