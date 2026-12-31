@@ -222,7 +222,7 @@ public:
 	ScopedPrivileges(const LPCWSTR* lpszPrivileges, DWORD dwCount) noexcept
 	{
 		// TOKEN_QUERY is required by AdjustTokenPrivileges when capturing PreviousState.
-		if (!OpenProcessToken(GetCurrentThread(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &m_hToken))
+		if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &m_hToken))
 		{
 			m_dwError = GetLastError();
 			TRACE_PRINT1("OpenProcessToken(TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY) failed: %#x\n", m_dwError);
